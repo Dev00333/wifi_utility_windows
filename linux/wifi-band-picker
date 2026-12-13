@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+MAX_LINKS=40
+HOPS=0
+while [ -L "$SOURCE" ]; do
+    HOPS=$((HOPS + 1))
+    if [ "$HOPS" -gt "$MAX_LINKS" ]; then
+        echo "Error: Too many symbolic link levels resolving '${BASH_SOURCE[0]}'." >&2
+        exit 1
+    fi
+    DIR="$(cd -P "$(dirname -- "$SOURCE")" >/dev/null 2>&1 && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd -P "$(dirname -- "$SOURCE")" >/dev/null 2>&1 && pwd)"
+
+if command -v python3 >/dev/null 2>&1; then
+    exec python3 -Es "${SCRIPT_DIR}/wifi_band_picker.py" "$@"
+else
+    echo "Error: python3 is required to run wifi-band-picker." >&2
+    exit 1
+fi

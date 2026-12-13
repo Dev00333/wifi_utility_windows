@@ -1,0 +1,38 @@
+name: CI — Cross-Platform Tests & Fuzzing
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run Linux unit & adversarial tests
+        run: python3 -m unittest discover -s linux/tests -v
+      - name: Smoke-test start.sh OS detection & demo CLI
+        run: |
+          chmod +x start.sh linux/wifi-band-picker
+          ./start.sh --demo --scan-only --json > /dev/null
+          ./start.sh --demo --status --json > /dev/null
+          ./start.sh --demo --doctor --json > /dev/null
+
+  windows-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Windows unit & adversarial tests
+        shell: powershell
+        run: |
+          & ".\windows\tests\Run-WindowsTests.ps1"
+      - name: Smoke-test start.cmd help
+        shell: cmd
+        run: start.cmd --help

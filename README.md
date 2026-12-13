@@ -1,58 +1,91 @@
-# Wi-Fi Band Picker (`wi-fi_delector`) — Universal Windows Edition
+# Wi-Fi Band Picker (`wi-fi_delector`)
 
-A portable Windows 10 & 11 utility to scan Wi-Fi networks, inspect available frequency bands (2.4, 5, 6, and 60 GHz), connect with DPAPI-encrypted profiles, and lock or prefer a specific Wi-Fi band. Works in Windows PowerShell 5.1, PowerShell 7, and Windows Terminal across Intel, Realtek, MediaTek, Qualcomm, and Broadcom adapters.
+A cross-platform, zero-dependency, location-independent Wi-Fi utility for **Windows 10/11** and **Linux** to scan Wi-Fi networks, inspect frequency bands (2.4, 5, 6, and 60 GHz), channels, and Wi-Fi generations, monitor roaming live, diagnose adapter health, manage per-SSID band presets, and prefer or lock a specific Wi-Fi band — with strict standard-user vs. Administrator/root RBAC.
 
-## Quick Start
+Clone this repository into **any folder** on any machine and run it immediately with zero hardcoded paths.
 
-1. Clone the repository on any Windows 10/11 PC:
-   ```powershell
-   git clone https://github.com/Dev00333/wifi_utility_windows.git
-   cd wifi_utility_windows
-   ```
-2. Run it directly using either:
-   - **`wi-fi_delector.lnk`** (portable Windows shortcut inside this folder)
-   - **`Run-WifiBandPicker.cmd`** (double-click launcher)
-   - Or from PowerShell:
-     ```powershell
-     powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\Select-WifiBand.ps1"
-     ```
-3. *(Optional)* Double-click **`Create-DesktopShortcut.cmd`** to place a `wi-fi_delector` shortcut on your Desktop pointing to your local clone.
+## Project Structure
 
-## Role-Based Access
-
-- **Standard User (non-elevated terminal):** Can scan networks, enter & DPAPI-encrypt Wi-Fi passwords in memory, view available bands, and connect in session-only mode (`BssidOnly`). Admin-only commands (`PreferBand`, `BandOnly`, `-Restore`, `-ResetDefaults`) are strictly disabled and will not trigger UAC prompts.
-- **Administrator (elevated terminal):** Full access to all commands, including permanent adapter-wide band fixing (`PreferBand` / `BandOnly`), `-Restore`, `-ResetDefaults`, and automatic Windows service/adapter activation.
-
-## Automatic Prerequisite Activation
-
-On startup, `Select-WifiBand.ps1` automatically checks and prepares what Windows needs:
-- Clears Mark-of-the-Web (`Zone.Identifier`) for the script if downloaded/copied.
-- Ensures the WLAN AutoConfig service (`WlanSvc`) is running (auto-starts when elevated).
-- Enables user-level Location permission for Wi-Fi scanning (and system-wide Location + Geolocation service when elevated), required on Windows 11 24H2+.
-- Re-enables disabled Wi-Fi adapters when elevated.
-- Gracefully falls back to session BSSID/profile connect if an adapter lacks advanced driver band properties.
-
-## Workflow
-
-1. Scans and lists available Wi-Fi networks with `[Saved]` or `[New]` status, observed bands (2.4, 5, 6, 60 GHz), security type, and signal strength.
-2. Select the Wi-Fi network you want to connect to.
-3. Saved networks reuse their existing encrypted Windows profile automatically. For new secured networks, enter the password (masked input) — Windows WLAN AutoConfig encrypts it in memory with DPAPI before storing (never written in plaintext to disk).
-4. Displays available bands for that network so you can pick the band/AP to fix to.
-5. Choose session BSSID lock (no admin required) or permanent band preference / band-only lock (admin).
-6. Connects and verifies the active SSID, band, BSSID, signal %, and RX/TX link rates.
-
-## Command-Line Flags
-
-```powershell
-# Read-only scan
-.\Run-WifiBandPicker.cmd -ScanOnly
-
-# Direct non-interactive connect
-.\Run-WifiBandPicker.cmd -Ssid "YourWiFi" -Band "5 GHz" -Mode BssidOnly
-
-# Restore backed-up adapter settings (Administrator)
-.\Run-WifiBandPicker.cmd -Restore
-
-# Reset band & roaming settings to driver defaults (Administrator)
-.\Run-WifiBandPicker.cmd -ResetDefaults
+```text
+wi-fi_delector/
+├── start.cmd                        # Windows launcher (double-click, CMD, PowerShell)
+├── start.sh                         # OS-detecting launcher (Linux, WSL, Git Bash/MSYS2)
+├── .github/workflows/ci.yml         # Cross-platform CI (Windows + Linux tests)
+├── windows/                         # Windows 10/11 edition (native wlanapi.dll + PowerShell)
+│   ├── Select-WifiBand.ps1
+│   ├── Invoke-Launcher.ps1
+│   ├── Run-WifiBandPicker.cmd
+│   ├── Create-DesktopShortcut.cmd
+│   ├── wi-fi_delector.lnk
+│   ├── README.md
+│   └── tests/
+│       └── Run-WindowsTests.ps1
+└── linux/                           # Linux edition (Python 3.8+ stdlib + NetworkManager nmcli)
+    ├── wifi-band-picker
+    ├── wifi_band_picker.py
+    ├── install.sh
+    ├── README.md
+    └── tests/
+        └── test_wifi_band_picker.py
 ```
+
+## Quick Start (Any Folder, Any OS)
+
+```bash
+git clone https://github.com/Dev00333/wifi_utility_windows.git
+cd wifi_utility_windows
+```
+
+- **Windows (PowerShell, CMD, or Explorer double-click):** `.\start.cmd`
+- **Linux, WSL, or Git Bash / MSYS2:** `chmod +x start.sh && ./start.sh`
+
+## Features & Common CLI Flags
+
+Both `start.cmd` and `start.sh` accept the same cross-platform flags:
+
+```bash
+# Live connection status (band, channel, Wi-Fi generation, BSSID, RSSI, RX/TX Mbps)
+./start.sh --status
+.\start.cmd --status
+
+# Read-only Wi-Fi scan (with channels, PHY generation, and optional --json)
+./start.sh --scan-only --json
+.\start.cmd --scan-only --json
+
+# Real-time signal & roaming monitor (detects live band/BSSID roaming)
+./start.sh --watch --interval 2
+.\start.cmd --watch --interval 2 --count 10
+
+# Adapter & OS health diagnostics (WlanSvc/NM, Location, rfkill, disabled bands, roaming)
+./start.sh --doctor --json
+.\start.cmd --doctor --json
+
+# Auto-select best band/AP (prefers 6 GHz -> 5 GHz -> 2.4 GHz above --min-signal)
+./start.sh --ssid "YourWiFi" --auto-best --min-signal 55
+.\start.cmd --ssid "YourWiFi" --auto-best --min-signal 55
+
+# Per-SSID saved band presets
+./start.sh --save-preset --ssid "YourWiFi" --band "5 GHz"
+./start.sh --list-presets --json
+./start.sh --apply-presets
+./start.sh --delete-preset "YourWiFi"
+
+# Roaming aggressiveness control (Administrator / sudo)
+.\start.cmd --roaming medium
+sudo ./start.sh --roaming medium
+
+# Permanent band preference / strict lock & rollback (Administrator / sudo)
+.\start.cmd --ssid "YourWiFi" --band "5 GHz" --mode PreferBand
+.\start.cmd --restore
+.\start.cmd --reset-defaults
+```
+
+## Role-Based Access (Strict RBAC)
+
+- **Standard User (non-elevated / non-root):** `--scan-only`, `--status`, `--watch`, `--doctor`, `--json`, `--auto-best`, preset management, and session BSSID pinning (`--mode BssidOnly`). Elevated commands (`PreferBand`, `BandOnly`, `--roaming`, `--restore`, `--reset-defaults`) are strictly blocked and never trigger silent UAC or `sudo` prompts.
+- **Administrator / Root (`sudo`):** Full access to permanent band policies, roaming aggressiveness tuning, backup restore, driver/profile default resets, and automatic service/radio activation.
+
+## Platform Documentation
+
+- **Windows:** [`windows/README.md`](windows/README.md)
+- **Linux:** [`linux/README.md`](linux/README.md)
