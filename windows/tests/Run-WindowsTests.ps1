@@ -183,6 +183,9 @@ try {
 
         cmd.exe /d /c "`"$repoRoot\start.cmd`" --save-preset --ssid=BadBand --band=999GHz" >$null 2>&1
         Assert-True ($LASTEXITCODE -ne 0) 'start.cmd rejects invalid --band in --save-preset'
+
+        $verOut = (cmd.exe /d /c "`"$repoRoot\start.cmd`" --version" 2>&1 | Out-String).Trim()
+        Assert-True ($LASTEXITCODE -eq 0 -and $verOut -match 'wi-fi_delector v1\.0\.0 \(Windows\)') 'start.cmd --version outputs version string'
     } finally {
         $ErrorActionPreference = $prevEap2
         $env:LOCALAPPDATA = $prevLocalAppData

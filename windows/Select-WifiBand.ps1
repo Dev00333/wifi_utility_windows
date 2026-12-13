@@ -27,10 +27,17 @@ param(
     [string]$DeletePreset = '',
     [switch]$Restore,
     [switch]$ResetDefaults,
+    [switch]$Version,
     [switch]$LibraryMode
 )
 
 $ErrorActionPreference = 'Stop'
+$script:AppVersion = '1.0.0'
+
+if ($Version) {
+    Write-Output "wi-fi_delector v$($script:AppVersion) (Windows)"
+    return
+}
 
 # Universal Windows 10/11 WLAN Band Picker (PowerShell 5.1 & 7, any Wi-Fi adapter).
 # Uses native wlanapi.dll to avoid localized netsh parsing, preserve exact SSID bytes,

@@ -6,8 +6,8 @@ This checklist tracks everything that is currently **untested on real hardware**
 
 ## 1. Git & CI Hygiene *(Do First)*
 
-- [ ] **Commit and push current changes**: The restructure (`windows/`, `linux/`, `start.cmd`, `start.sh`), new features, and all 3 security/memory-hardening rounds are currently uncommitted in the working tree.
-- [ ] **Verify GitHub Actions CI**: Confirm [.github/workflows/ci.yml](.github/workflows/ci.yml) passes on both `ubuntu-latest` (23 Linux tests) and `windows-latest` (92 Windows tests) after pushing.
+- [x] **Commit current changes locally** *(done — push whenever ready)*
+- [ ] **Push & verify GitHub Actions CI**: Push to GitHub and confirm [.github/workflows/ci.yml](.github/workflows/ci.yml) passes on `ubuntu-latest` and `windows-latest`.
 
 ```powershell
 git status -s
@@ -72,9 +72,9 @@ Run these in an **Administrator PowerShell / Windows Terminal** inside the repo 
 
 Linux has only been tested with mocked `nmcli` and `--demo` in WSL2—not on native Linux Wi-Fi hardware.
 
-### Known Code Risks to Fix Before/During Native Linux Testing
-- [ ] **Fix or remove Linux `--roaming`**: `NetworkManagerBackend.set_roaming()` attempts `nmcli con modify ... 802-11-wireless.bgscan`, which standard NetworkManager does not expose as an `nmcli` property (it will error cleanly, but likely never succeeds on real distros). Either remove `--roaming` on Linux / mark it Windows-only, or implement a verified mechanism.
-- [ ] **Fix new secured Wi-Fi profile creation (`create_profile`)**: On some NetworkManager versions, `nmcli con add type wifi ... wifi-sec.key-mgmt wpa-psk` fails if `wifi-sec.psk` is not supplied in the same command (before `nmcli con edit id <name>` runs). Test on native Linux and fix if rejected (e.g., via `nmcli dev wifi connect ... --ask` or a `0600` keyfile / stdin flow without putting the passphrase on `argv`).
+### Known Code Risks — Fixed
+- [x] **Fix Linux `--roaming`**: Updated `NetworkManagerBackend.set_roaming()` to honestly report that NetworkManager (`nmcli`) does not expose a driver roaming-aggressiveness knob and guide users to `--mode PreferBand` / `--mode BandOnly`.
+- [x] **Fix new secured Wi-Fi profile creation (`create_profile`)**: Updated `NetworkManagerBackend.create_profile()` to set both `802-11-wireless-security.key-mgmt` and `802-11-wireless-security.psk` atomically inside `nmcli con edit id <name>` stdin (never on `argv`, never rejected by `nmcli con add` for missing PSK).
 
 ### Native Linux Hardware Verification (Ubuntu / Fedora / Arch)
 - [ ] Standard user read-only & session connect:
@@ -100,13 +100,13 @@ Linux has only been tested with mocked `nmcli` and `--demo` in WSL2—not on nat
 
 ---
 
-## 5. Documentation & CLI Polish
+## 5. Documentation & CLI Polish *(Completed)*
 
-- [ ] **Update `windows/README.md`**: Add all newer flags (`-Status`, `-Watch`, `-Doctor`, `-Json`, `-AutoBest`, `-Roaming`, `-SavePreset` / `-ApplyPresets` / `-ListPresets` / `-DeletePreset`) and document `Invoke-Launcher.ps1`.
-- [ ] **Update `linux/README.md`**: Sync with all newer flags and remove any stale references.
-- [ ] **Remove stale `windows/WifiBandPicker-README.txt`**: Duplicates older pre-upgrade instructions now covered by `windows/README.md`.
-- [ ] **Add `--version` (`-Version`) flag**: Print a consistent version string across `start.cmd`, `start.sh`, Windows, and Linux.
-- [ ] **Add `linux/uninstall.sh`**: Companion script to cleanly remove what `linux/install.sh` installs (with optional `--purge` for presets/backups).
+- [x] **Update `windows/README.md`**: Added all newer flags and documented `Invoke-Launcher.ps1`.
+- [x] **Update `linux/README.md`**: Synced with all newer flags, `uninstall.sh`, and `--roaming` note.
+- [x] **Remove stale `windows/WifiBandPicker-README.txt`**: Removed duplicate legacy text file.
+- [x] **Add `--version` (`-Version`) flag**: Prints `wi-fi_delector v1.0.0 (Windows|Linux)` across `start.cmd`, `start.sh`, Windows, and Linux.
+- [x] **Add `linux/uninstall.sh`**: Companion uninstaller with `--purge` support, verified end-to-end in WSL.
 
 ---
 

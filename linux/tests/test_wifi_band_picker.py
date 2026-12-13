@@ -357,6 +357,35 @@ class TestAdversarialFuzzing(unittest.TestCase):
         proc = wbp.run_cmd([sys.executable, "-Es", "-c", code], check=True)
         self.assertTrue(proc.stdout.strip().split()[0].isdigit())
 
+    def test_version_flag_and_atomic_nmcli_create_profile(self):
+        c_ver, out_ver, _ = self._run_cli(["--version"])
+        self.assertEqual(c_ver, 0)
+        self.assertIn("wi-fi_delector v1.0.0 (Linux)", out_ver)
+
+        nm = wbp.NetworkManagerBackend()
+        iface = wbp.WifiInterface("wlan0", "wlan0", "connected")
+        ap = wbp.AccessPoint("NewWiFi", wbp.ssid_to_hex("NewWiFi"), "AA:BB:CC:DD:EE:01", 5180, 80, "WPA2")
+        calls = []
+
+        def fake_rc(args, check=True, input_text=None, timeout=30):
+            calls.append((list(args), input_text))
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(wbp, "run_cmd", side_effect=fake_rc), mock.patch.object(nm, "list_profiles", return_value=[]):
+            nm.create_profile(iface, ap, "MyStrongPass123")
+        # 1st call: nmcli con add WITHOUT wifi-sec.key-mgmt (so NM doesn't reject missing PSK)
+        self.assertNotIn("wifi-sec.key-mgmt", calls[0][0])
+        # 2nd call: nmcli con edit id NewWiFi with BOTH key-mgmt and psk on stdin (never in argv)
+        self.assertEqual(calls[1][0], ["nmcli", "con", "edit", "id", "NewWiFi"])
+        self.assertIn("set 802-11-wireless-security.key-mgmt wpa-psk", calls[1][1])
+        self.assertIn("set 802-11-wireless-security.psk MyStrongPass123", calls[1][1])
+
+        # NetworkManager set_roaming gives honest error rather than calling nonexistent bgscan property
+        with mock.patch.object(wbp, "is_root", return_value=True):
+            with self.assertRaises(wbp.PickerError) as ctx:
+                nm.set_roaming(iface, "medium", Path("/tmp/nonexistent.json"))
+        self.assertIn("does not expose", str(ctx.exception))
+
 
 class TestNetworkManagerBackendMocked(unittest.TestCase):
     def test_nmcli_scan_parsing(self):

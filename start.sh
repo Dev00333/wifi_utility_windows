@@ -31,6 +31,7 @@ Usage:
 
 Launcher options:
   --os <linux|windows>   Override automatic OS detection
+  -V, --version          Print version information and exit
   -h, --help             Show launcher help
 
 Common flags (supported on both Linux and Windows):

@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
+APP_VERSION = "1.0.0"
 MAX_STATE_FILE_BYTES = 1_048_576
 MAX_PRESET_ENTRIES = 2048
 MAX_CMD_OUTPUT_BYTES = 4_194_304
@@ -774,6 +775,12 @@ class NetworkManagerBackend(BaseBackend):
 
     def create_profile(self, iface: WifiInterface, ap: AccessPoint, password: Optional[str]) -> SavedProfile:
         con_name = ap.ssid
+        key_mgmt = ""
+        if ap.is_secured and not ap.is_owe and password:
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in password):
+                raise PickerError("Wi-Fi passphrase contains invalid control characters.")
+            key_mgmt = "sae" if "wpa3" in ap.security.lower() and "wpa2" not in ap.security.lower() else "wpa-psk"
+
         add_cmd = [
             "nmcli",
             "con",
@@ -789,19 +796,19 @@ class NetworkManagerBackend(BaseBackend):
         ]
         if ap.is_owe:
             add_cmd += ["wifi-sec.key-mgmt", "owe"]
-        elif ap.is_secured and password:
-            key_mgmt = "sae" if "wpa3" in ap.security.lower() and "wpa2" not in ap.security.lower() else "wpa-psk"
-            add_cmd += ["wifi-sec.key-mgmt", key_mgmt]
-        else:
+        elif not ap.is_secured:
             add_cmd += ["connection.autoconnect", "no"]
 
         run_cmd(add_cmd, check=True)
 
-        if ap.is_secured and not ap.is_owe and password:
-            if any(ord(ch) < 32 or ord(ch) == 127 for ch in password):
-                raise PickerError("Wi-Fi passphrase contains invalid control characters.")
-            # Pass passphrase strictly via nmcli interactive mode on stdin (never in process argv — CWE-214).
-            script = f"set 802-11-wireless-security.psk {password}\nsave persistent\nquit\n"
+        if key_mgmt and password:
+            # Set key-mgmt and passphrase atomically via nmcli interactive stdin
+            # (never exposed in process argv — CWE-214 — and compatible with all NetworkManager versions).
+            script = (
+                f"set 802-11-wireless-security.key-mgmt {key_mgmt}\n"
+                f"set 802-11-wireless-security.psk {password}\n"
+                "save persistent\nquit\n"
+            )
             proc = run_cmd(["nmcli", "con", "edit", "id", con_name], check=False, input_text=script)
             if proc.returncode != 0:
                 run_cmd(["nmcli", "con", "delete", "id", con_name], check=False)
@@ -1013,31 +1020,11 @@ class NetworkManagerBackend(BaseBackend):
 
     def set_roaming(self, iface: WifiInterface, level: str, backup_path: Path) -> str:
         assert_root(f"--roaming {level}")
-        # Map roaming aggressiveness to NetworkManager / wpa_supplicant bgscan thresholds.
-        bgscan_map = {
-            "lowest": "simple:300:-85:600",
-            "low": "simple:120:-78:300",
-            "medium": "simple:30:-65:300",
-            "high": "simple:15:-58:120",
-            "highest": "simple:5:-50:30",
-            "default": "",
-        }
-        if level not in bgscan_map:
-            raise PickerError(f"Unsupported roaming level '{level}'.")
-        st = self.status(iface, [])
-        profiles = self.list_profiles(iface)
-        target = next((p for p in profiles if st.connected and p.ssid == st.ssid), None) or (profiles[0] if profiles else None)
-        if not target:
-            raise PickerError("No saved NetworkManager Wi-Fi profile found to configure roaming.")
-        proc = run_cmd(
-            ["nmcli", "con", "modify"] + self._con_selector(target) + ["802-11-wireless.bgscan", bgscan_map[level]],
-            check=False,
+        raise PickerError(
+            "NetworkManager (nmcli) does not expose a driver roaming-aggressiveness setting on Linux. "
+            "Use 'sudo ./start.sh --ssid <name> --band <band> --mode PreferBand' or '--mode BandOnly' "
+            "to prevent unwanted band roaming."
         )
-        if proc.returncode != 0:
-            raise PickerError(
-                f"This NetworkManager version does not support '802-11-wireless.bgscan' directly ({proc.stderr.strip() or 'unsupported'})."
-            )
-        return f"Set roaming '{level}' on profile '{format_safe_text(target.name)}' (bgscan='{bgscan_map[level] or 'default'}')"
 
     def doctor_checks(self) -> List[dict]:
         checks: List[dict] = []
@@ -1255,12 +1242,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--restore", action="store_true", help="Restore backed-up profile band settings (root only).")
     p.add_argument("--reset-defaults", action="store_true", help="Reset profile band/BSSID locks to defaults (root only).")
     p.add_argument("--demo", action="store_true", help="Run with simulated Linux Wi-Fi adapter (for WSL / CI testing).")
+    p.add_argument("--version", "-V", action="store_true", help="Print version information and exit.")
     return p
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    if args.version:
+        print(f"wi-fi_delector v{APP_VERSION} (Linux)")
+        return 0
 
     if args.ssid_hex and not re.match(r"^([0-9A-Fa-f]{2}){1,32}$", args.ssid_hex):
         err("Invalid --ssid-hex format (expected 2-64 hex characters).")

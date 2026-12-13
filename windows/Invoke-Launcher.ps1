@@ -21,6 +21,8 @@ $switchMap = @{
     '--list-presets'   = 'ListPresets'
     '--restore'        = 'Restore'
     '--reset-defaults' = 'ResetDefaults'
+    '--version'        = 'Version'
+    '-v'               = 'Version'
     '--library-mode'   = 'LibraryMode'
 }
 
@@ -36,7 +38,7 @@ $valueMap = @{
     '--delete-preset' = 'DeletePreset'
 }
 
-$psSwitchNames = @('ScanOnly','Status','Watch','Doctor','Json','AutoBest','SavePreset','ApplyPresets','ListPresets','Restore','ResetDefaults','LibraryMode')
+$psSwitchNames = @('ScanOnly','Status','Watch','Doctor','Json','AutoBest','SavePreset','ApplyPresets','ListPresets','Restore','ResetDefaults','Version','LibraryMode')
 $psValueNames  = @('Ssid','SsidHex','Band','Mode','Interval','Count','MinSignal','Roaming','DeletePreset')
 
 function Show-Help {
@@ -64,6 +66,7 @@ Common flags (POSIX or PowerShell style):
   --mode <mode>          | -Mode <mode>       BssidOnly | PreferBand | BandOnly
   --restore              | -Restore           Restore backed-up adapter settings (Admin)
   --reset-defaults       | -ResetDefaults     Reset band/roaming settings to defaults (Admin)
+  --version              | -Version           Print version information and exit
 '@ | Write-Host
 }
 
