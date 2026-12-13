@@ -20,38 +20,20 @@ git push
 
 ## 2. Windows Elevated (Administrator) Hardware Tests
 
-All standard-user features are verified live on your Realtek RTL8852AE adapter, but **none of the Administrator driver-mutation paths have run elevated yet**.
+Verified live on your Realtek RTL8852AE adapter in an elevated Administrator PowerShell:
 
-Run these in an **Administrator PowerShell / Windows Terminal** inside the repo root:
-
-- [ ] **Test `--roaming` + automatic backup**:
+- [x] **Test `--roaming` + automatic backup**: Verified `Setting Roaming Aggressiveness: '6. Highest' -> '4. Medium'` + atomic backup created (`ExitCode=0`).
+- [x] **Test `--restore` (rollback to backed-up state)**: Verified `Original adapter settings restored` and `Driver Roaming: 6. Highest` restored cleanly (`ExitCode=0`).
+- [x] **Test `--mode PreferBand` (permanent adapter-wide preference)**: Verified live on `iQOO Z7 Pro 5G` (`5 GHz Ch 44 | Wi-Fi 5 | WPA3-Personal | 91% | RX 866.7 / TX 866.7 Mbps`, `ExitCode=0`) + clean `--restore` rollback.
+- [ ] **Test `--mode BandOnly` (strict adapter-wide band lock)** *(optional — disables other bands until `--restore` / `--reset-defaults`)*:
   ```powershell
-  .\start.cmd --roaming medium
-  .\start.cmd --status
+  .\start.cmd --ssid "<YourWiFi>" --band "5 GHz" --mode BandOnly
   ```
-  *Expected:* Adapter restarts cleanly, backup JSON is created in `%LOCALAPPDATA%\WifiBandPicker\<guid>.json`, and `--status` shows `Driver Roaming: 3. Medium` (or equivalent).
-- [ ] **Test `--restore` (rollback to backed-up state)**:
-  ```powershell
-  .\start.cmd --restore
-  .\start.cmd --status
-  ```
-  *Expected:* Restores your prior driver roaming setting and reconnects Wi-Fi normally.
-- [ ] **Test `--mode PreferBand` (permanent adapter-wide preference)**:
-  ```powershell
-  .\start.cmd --ssid "Airtel_Global stay pg 3rd floor" --band "5 GHz" --mode PreferBand
-  ```
-  *Expected:* Updates `Preferred Band`, backs up prior value, reconnects and verifies `5 GHz`.
-- [ ] **Test `--mode BandOnly` (strict adapter-wide band lock)**:
-  ```powershell
-  .\start.cmd --ssid "Airtel_Global stay pg 3rd floor" --band "5 GHz" --mode BandOnly
-  ```
-  *Expected:* Locks adapter to `5 GHz` only, reconnects and verifies.
-- [ ] **Test `--reset-defaults` & `--doctor`**:
+- [ ] **Test `--reset-defaults` & `--doctor`** *(optional — will also re-enable your Realtek `2.4G Wireless Mode` and reset `Roaming Aggressiveness` from `6. Highest` to default)*:
   ```powershell
   .\start.cmd --reset-defaults
   .\start.cmd --doctor
   ```
-  *Expected:* Re-enables `2.4G Wireless Mode`, resets `Roaming Aggressiveness` from `6. Highest` to driver default, and `--doctor` reports `overall: OK`.
 
 ---
 
