@@ -49,7 +49,7 @@ $script:MaxStateFileBytes = 1048576
 $script:MaxPresetEntries  = 2048
 
 function Initialize-NativeWlan {
-    if ('WifiPicker.NativeV7' -as [type]) { return }
+    if ('WifiPicker.NativeV9' -as [type]) { return }
     $compileOptions = @{}
     if ($PSVersionTable.PSVersion.Major -lt 6) {
         # Strictly minimal assembly references (only System.dll and System.Xml.dll).
@@ -187,7 +187,7 @@ namespace WifiPicker {
         public string Hex, Bssid, Profile;
     }
 
-    public sealed class NativeV7 : IDisposable {
+    public sealed class NativeV9 : IDisposable {
         const int MaxInterfaces = 64;
         const int MaxNetworks = 2048;
         const int MaxBssEntries = 4096;
@@ -207,6 +207,7 @@ namespace WifiPicker {
         [DllImport("wlanapi.dll", CharSet = CharSet.Unicode), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] static extern uint WlanGetProfile(IntPtr h, ref Guid g, string name, IntPtr r, out IntPtr xml, ref uint flags, out uint access);
         [DllImport("wlanapi.dll", CharSet = CharSet.Unicode), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] static extern uint WlanSetProfile(IntPtr h, ref Guid g, uint flags, string xml, string sec, bool overwrite, IntPtr r, out uint reason);
         [DllImport("wlanapi.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] static extern uint WlanConnect(IntPtr h, ref Guid g, ref Parameters p, IntPtr r);
+        [DllImport("wlanapi.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] static extern uint WlanDisconnect(IntPtr h, ref Guid g, IntPtr r);
         [DllImport("wlanapi.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)] static extern uint WlanQueryInterface(IntPtr h, ref Guid g, uint opcode, IntPtr r, out uint size, out IntPtr p, out uint type);
 
         static void Check(uint code) { if (code != 0) throw new Win32Exception((int)code); }
@@ -236,8 +237,8 @@ namespace WifiPicker {
             return doc;
         }
 
-        public NativeV7() { uint n; Check(WlanOpenHandle(2, IntPtr.Zero, out n, out handle)); }
-        ~NativeV7() { Dispose(); }
+        public NativeV9() { uint n; Check(WlanOpenHandle(2, IntPtr.Zero, out n, out handle)); }
+        ~NativeV9() { Dispose(); }
         public void Dispose() {
             if (handle != IntPtr.Zero) {
                 WlanCloseHandle(handle, IntPtr.Zero);
@@ -382,17 +383,21 @@ namespace WifiPicker {
                 "</WLANProfile>";
         }
 
-        uint TrySetProfile(Guid g, string xml, out uint reason) {
-            // bOverwrite=false prevents silently overwriting an existing profile with a colliding name.
-            // Falls back from all-user (0) to per-user (2) profile when standard user lacks machine-profile rights.
-            uint code = WlanSetProfile(handle, ref g, 0, xml, null, false, IntPtr.Zero, out reason);
+        uint TrySetProfile(Guid g, string xml, bool overwrite, out uint reason) {
+            // bOverwrite=false by default prevents silently overwriting an existing profile;
+            // overwrite=true is used only when updating a stale saved password after PSK mismatch.
+            uint code = WlanSetProfile(handle, ref g, 0, xml, null, overwrite, IntPtr.Zero, out reason);
             if (code == 5) {
-                code = WlanSetProfile(handle, ref g, 2, xml, null, false, IntPtr.Zero, out reason);
+                code = WlanSetProfile(handle, ref g, 2, xml, null, overwrite, IntPtr.Zero, out reason);
             }
             return code;
         }
 
         public string SaveProfile(Guid g, string ssidName, string ssidHex, uint authAlgo, uint cipherAlgo, SecureString password) {
+            return SaveProfile(g, ssidName, ssidHex, authAlgo, cipherAlgo, password, false);
+        }
+
+        public string SaveProfile(Guid g, string ssidName, string ssidHex, uint authAlgo, uint cipherAlgo, SecureString password, bool overwrite) {
             if (string.IsNullOrEmpty(ssidName) || ssidName.Length > 64)
                 throw new ArgumentException("Invalid SSID name length.");
             if (string.IsNullOrEmpty(ssidHex) || ssidHex.Length > 64 || (ssidHex.Length % 2) != 0)
@@ -455,10 +460,10 @@ namespace WifiPicker {
                 // Windows WLAN AutoConfig (wlansvc) immediately encrypts keyMaterial with DPAPI before storing it.
                 string xml = BuildProfileXml(escName, ssidHexUpper, connMode, auth, enc, wpa3Ext, keyBlock);
                 uint reason;
-                uint code = TrySetProfile(g, xml, out reason);
+                uint code = TrySetProfile(g, xml, overwrite, out reason);
                 if (code != 0 && isWpa3 && !isOpen) {
                     string fallbackXml = BuildProfileXml(escName, ssidHexUpper, connMode, "WPA2PSK", "AES", "", keyBlock);
-                    code = TrySetProfile(g, fallbackXml, out reason);
+                    code = TrySetProfile(g, fallbackXml, overwrite, out reason);
                 }
                 if (code != 0) {
                     throw new Win32Exception((int)code, "WlanSetProfile failed (code " + code + ", reason " + reason + ").");
@@ -487,6 +492,10 @@ namespace WifiPicker {
         public void ConnectProfile(Guid g, string profile) {
             var p = new Parameters { Mode = 0, Profile = profile, Ssid = IntPtr.Zero, Bssids = IntPtr.Zero, BssType = 1, Flags = 0 };
             Check(WlanConnect(handle, ref g, ref p, IntPtr.Zero));
+        }
+
+        public void Disconnect(Guid g) {
+            WlanDisconnect(handle, ref g, IntPtr.Zero);
         }
 
         public Current Status(Guid g) {
@@ -669,6 +678,59 @@ function Assert-Admin([bool]$IsAdmin, [string]$CurrentUser, [string]$Action) {
 
 function Get-CurrentUserName {
     return [Security.Principal.WindowsIdentity]::GetCurrent().Name
+}
+
+function Get-WlanFailureHint([datetime]$Since, [string]$TargetSsid) {
+    if (-not $TargetSsid) { return $null }
+    try {
+        $events = @(Get-WinEvent -FilterHashtable @{
+            LogName   = 'Microsoft-Windows-WLAN-AutoConfig/Operational'
+            Id        = @(8002, 11004)
+            StartTime = $Since.AddSeconds(-1)
+        } -MaxEvents 12 -ErrorAction SilentlyContinue)
+        foreach ($ev in $events) {
+            $msg = [string]$ev.Message
+            if ($msg.IndexOf($TargetSsid, [System.StringComparison]::OrdinalIgnoreCase) -lt 0) { continue }
+            if ($msg -match '(?i)PSK mismatch|security key|passphrase|authentication.*fail|key.*incorrect') {
+                return 'PSK_MISMATCH'
+            }
+            if ($msg -match 'Failure Reason:\s*(.+)') {
+                return $Matches[1].Trim()
+            }
+        }
+    } catch {}
+    return $null
+}
+
+function Wait-WlanIdleOrConnected($NativeObj, [guid]$IfaceId, [int]$TimeoutSeconds = 10) {
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $st = $NativeObj.Status($IfaceId)
+            # States 0 (not_ready/disconnected-4) or 1 (connected): wait out transient associating/authenticating states (2,3,5,6,7)
+            if ($st.State -in @(0, 1, 4)) { return }
+        } catch { return }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+function Ensure-TargetInScanCache($NativeObj, [guid]$IfaceId, [string]$TargetHex, [int]$MaxAttempts = 3) {
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        try {
+            $avail = @($NativeObj.AvailableNetworks($IfaceId))
+            if ($avail | Where-Object { $_.Hex -eq $TargetHex }) { return $true }
+        } catch {}
+        Wait-WlanIdleOrConnected $NativeObj $IfaceId 8
+        try { $NativeObj.Scan($IfaceId) } catch {}
+        for ($w = 0; $w -lt 8; $w++) {
+            Start-Sleep -Milliseconds 500
+            try {
+                $avail = @($NativeObj.AvailableNetworks($IfaceId))
+                if ($avail | Where-Object { $_.Hex -eq $TargetHex }) { return $true }
+            } catch {}
+        }
+    }
+    return $false
 }
 
 function Wait-AdapterReady($AdapterName, [int]$TimeoutSeconds = 20) {
@@ -1128,7 +1190,7 @@ try {
         $ifaceList = @()
         try {
             Initialize-NativeWlan
-            $nativeDoc = [WifiPicker.NativeV7]::new()
+            $nativeDoc = [WifiPicker.NativeV9]::new()
             $ifaceList = @($nativeDoc.Interfaces())
             $checks += [pscustomobject]@{
                 name   = 'WlanAdapters'
@@ -1194,7 +1256,7 @@ try {
 
     Ensure-WindowsPrerequisites
     Initialize-NativeWlan
-    $native = [WifiPicker.NativeV7]::new()
+    $native = [WifiPicker.NativeV9]::new()
     $interfaces = @($native.Interfaces())
     if (-not $interfaces.Count) {
         throw 'No active Wi-Fi adapter found. Make sure Wi-Fi is turned on (hardware switch / Airplane mode off) and a Wi-Fi driver is installed.'
@@ -1420,19 +1482,23 @@ try {
         }
     }
 
-    # Step 1: Scan available networks & access points.
+    # Step 1: Scan available networks & access points (with retry if driver was mid-transition).
     Write-Ui 'Scanning available Wi-Fi networks...'
-    try {
-        $native.Scan($iface.Id)
-    } catch {
-        if ($_.Exception -is [System.ComponentModel.Win32Exception] -and $_.Exception.NativeErrorCode -in @(21, 5023, 1168)) {
-            throw 'Wi-Fi radio appears to be turned off (check Airplane Mode or the Wi-Fi toggle in Windows Quick Settings).'
+    $aps = @()
+    for ($scanTry = 1; $scanTry -le 2; $scanTry++) {
+        Wait-WlanIdleOrConnected $native $iface.Id 6
+        try {
+            $native.Scan($iface.Id)
+        } catch {
+            if ($_.Exception -is [System.ComponentModel.Win32Exception] -and $_.Exception.NativeErrorCode -in @(21, 5023, 1168)) {
+                throw 'Wi-Fi radio appears to be turned off (check Airplane Mode or the Wi-Fi toggle in Windows Quick Settings).'
+            }
+            throw
         }
-        throw
+        Start-Sleep -Seconds 4
+        $aps = @($native.BssList($iface.Id))
+        if ($aps.Count -gt 0) { break }
     }
-    Start-Sleep -Seconds 4
-
-    $aps = @($native.BssList($iface.Id))
     if (-not $aps.Count) { throw 'No visible networks. Check Wi-Fi, Location permission, and enabled driver bands.' }
 
     $availList = @($native.AvailableNetworks($iface.Id))
@@ -1711,63 +1777,128 @@ try {
         }
 
         if ($changes.Count -gt 0) {
-            Write-Host 'Applying permanent adapter settings (this briefly reconnects Wi-Fi)...'
             $snapshot = Save-AdapterBackup $backupFile $changes
-            try {
-                foreach ($c in $changes) { Set-DriverValue $adapter $c.Property $c.Value }
-                Restart-NetAdapter -Name $adapter.Name -Confirm:$false
-                Wait-AdapterReady $adapter.Name
-                $native.Scan($iface.Id)
-                Start-Sleep -Seconds 3
-                $aps = @($native.BssList($iface.Id))
-            } catch {
-                foreach ($p in $snapshot) {
-                    try { Set-DriverValue $adapter $p @($p.RegistryValue) } catch {}
-                }
+            $pendingChanges = @($changes | Where-Object { ([string]$_.Property.RegistryValue) -ne ([string]$_.Value[0]) })
+            if ($pendingChanges.Count -eq 0) {
+                Write-Host "Adapter driver settings already match $($choiceObj.Key) ($($selectedBand.Name)); skipping adapter restart." -ForegroundColor Cyan
+            } else {
+                Write-Host 'Applying permanent adapter settings (this briefly reconnects Wi-Fi)...'
                 try {
+                    foreach ($c in $pendingChanges) { Set-DriverValue $adapter $c.Property $c.Value }
                     Restart-NetAdapter -Name $adapter.Name -Confirm:$false
                     Wait-AdapterReady $adapter.Name
-                } catch {}
-                throw
+                    Wait-WlanIdleOrConnected $native $iface.Id 10
+                    $null = Ensure-TargetInScanCache $native $iface.Id $target.Hex 3
+                    $aps = @($native.BssList($iface.Id))
+                } catch {
+                    foreach ($p in $snapshot) {
+                        try { Set-DriverValue $adapter $p @($p.RegistryValue) } catch {}
+                    }
+                    try {
+                        Restart-NetAdapter -Name $adapter.Name -Confirm:$false
+                        Wait-AdapterReady $adapter.Name
+                    } catch {}
+                    throw
+                }
             }
         }
     }
 
     # Step 6: Connect to the chosen band's BSSID (with automatic fallback to profile connect for WDI drivers) and verify.
     Write-Host "Connecting to '$safeSsid' on $($selectedBand.Name) ($($target.Bssid))..."
+    $null = Ensure-TargetInScanCache $native $iface.Id $target.Hex 3
+    $preState = $native.Status($iface.Id)
+    $previousProfile = if ($preState.State -eq 1 -and $preState.Profile -and $preState.Hex -ne $target.Hex) { [string]$preState.Profile } else { '' }
+    if ($preState.State -eq 1 -and $preState.Hex -ne $target.Hex) {
+        # Cleanly disconnect competing auto-connected profile (e.g. another saved SSID on the same router) before switching.
+        $native.Disconnect($iface.Id)
+        for ($d = 0; $d -lt 6; $d++) {
+            Start-Sleep -Milliseconds 350
+            if ($native.Status($iface.Id).State -ne 1) { break }
+        }
+    }
+
     $verified = $false
     $state = $null
-    $bssidPinAccepted = $true
-    try {
-        $native.Connect($iface.Id, $profile.Name, $target.Bssid)
-    } catch {
-        $bssidPinAccepted = $false
-        Write-Host "Direct BSSID pin rejected by driver ($($_.Exception.Message)); falling back to standard profile connection..." -ForegroundColor Yellow
-    }
+    $failureHint = $null
+    $isInteractivePrompt = (-not $Json) -and (-not $Ssid) -and (-not $SsidHex) -and (-not $ApplyPresets)
 
-    if ($bssidPinAccepted) {
-        for ($i = 0; $i -lt 6; $i++) {
-            Start-Sleep -Seconds 1
-            $state = $native.Status($iface.Id)
-            if ($state.State -eq 1 -and $state.Hex -eq $target.Hex -and $state.Bssid -eq $target.Bssid) {
-                $verified = $true
-                break
-            }
+    for ($credAttempt = 1; $credAttempt -le 2; $credAttempt++) {
+        $connectStart = Get-Date
+        $failureHint = $null
+        $bssidPinAccepted = $true
+        try {
+            $native.Connect($iface.Id, $profile.Name, $target.Bssid)
+        } catch {
+            $bssidPinAccepted = $false
+            Write-Host "Direct BSSID pin rejected by driver ($($_.Exception.Message)); falling back to standard profile connection..." -ForegroundColor Yellow
         }
-    }
 
-    if (-not $verified) {
         if ($bssidPinAccepted) {
-            Write-Host 'Direct BSSID pin not honored by driver; falling back to standard profile connection...' -ForegroundColor Yellow
-        }
-        $native.ConnectProfile($iface.Id, $profile.Name)
-        for ($i = 0; $i -lt 15; $i++) {
-            Start-Sleep -Seconds 1
-            $state = $native.Status($iface.Id)
-            if ($state.State -eq 1 -and $state.Hex -eq $target.Hex) {
-                $verified = $true
-                break
+            for ($i = 0; $i -lt 8; $i++) {
+                Start-Sleep -Seconds 1
+                $state = $native.Status($iface.Id)
+                if ($state.State -eq 1 -and $state.Hex -eq $target.Hex -and $state.Bssid -eq $target.Bssid) {
+                    $verified = $true
+                    break
+                }
+                if ($i -ge 2) {
+                    $failureHint = Get-WlanFailureHint $connectStart $ssidName
+                    if ($failureHint -eq 'PSK_MISMATCH') { break }
+                }
             }
+            if (-not $verified -and $state -and $state.State -eq 1 -and $state.Hex -eq $target.Hex) {
+                $verified = $true
+            }
+        }
+
+        if (-not $verified -and $failureHint -ne 'PSK_MISMATCH') {
+            if ($bssidPinAccepted) {
+                Write-Host 'Direct BSSID pin not honored by driver; falling back to standard profile connection...' -ForegroundColor Yellow
+            }
+            $null = Ensure-TargetInScanCache $native $iface.Id $target.Hex 2
+            $curSt = $native.Status($iface.Id)
+            if ($curSt.State -eq 1 -and $curSt.Hex -ne $target.Hex) {
+                $native.Disconnect($iface.Id)
+                Start-Sleep -Seconds 1
+            }
+            $connectStart2 = Get-Date
+            $native.ConnectProfile($iface.Id, $profile.Name)
+            for ($i = 0; $i -lt 12; $i++) {
+                Start-Sleep -Seconds 1
+                $state = $native.Status($iface.Id)
+                if ($state.State -eq 1 -and $state.Hex -eq $target.Hex) {
+                    $verified = $true
+                    break
+                }
+                if ($i -ge 2) {
+                    $failureHint = Get-WlanFailureHint $connectStart2 $ssidName
+                    if ($failureHint -eq 'PSK_MISMATCH') { break }
+                }
+            }
+        }
+
+        if ($verified) { break }
+
+        if ($failureHint -eq 'PSK_MISMATCH' -and $isSecured -and $credAttempt -eq 1 -and $isInteractivePrompt) {
+            Write-Warning "Saved Wi-Fi password for '$safeSsid' was rejected by the router (wrong or changed password)."
+            $newPass = $null
+            try {
+                $newPass = Read-Host "Enter updated Wi-Fi password for '$safeSsid' (hidden, or press Enter to cancel)" -AsSecureString
+                if (-not $newPass -or $newPass.Length -eq 0) { break }
+                if ($newPass.Length -lt 8 -or $newPass.Length -gt 63) {
+                    Write-Warning 'Wi-Fi passphrase must be between 8 and 63 characters.'
+                    break
+                }
+                $createdName = $native.SaveProfile($iface.Id, $ssidName, $ssidHex, $authAlgo, $cipherAlgo, $newPass, $true)
+                $profile = [pscustomobject]@{ Name = $createdName; Hex = $ssidHex }
+                Write-Host "Updated encrypted Windows profile for '$safeSsid'; retrying connection..." -ForegroundColor Cyan
+                $null = Ensure-TargetInScanCache $native $iface.Id $target.Hex 2
+            } finally {
+                if ($newPass) { $newPass.Dispose() }
+            }
+        } else {
+            break
         }
     }
 
@@ -1794,7 +1925,26 @@ try {
             Write-Host 'Note: Session mode does not change driver settings; Windows may roam on future reconnects.'
         }
     } else {
-        Write-Warning 'Could not verify Wi-Fi connection within 20 seconds. Check the Wi-Fi password or signal strength.'
+        if ($failureHint -eq 'PSK_MISMATCH') {
+            Write-Warning "Connection to '$safeSsid' failed: the saved Wi-Fi password was rejected by the router (PSK mismatch). Forget '$safeSsid' in Windows Wi-Fi Settings or rerun interactively to enter the new password."
+        } elseif ($failureHint) {
+            Write-Warning "Connection to '$safeSsid' failed ($failureHint)."
+        } else {
+            Write-Warning "Could not verify Wi-Fi connection to '$safeSsid' within 20 seconds. Check the Wi-Fi password or signal strength."
+        }
+        if ($previousProfile) {
+            Write-Host "Reconnecting to previous working Wi-Fi profile '$(Format-SafeText $previousProfile)'..." -ForegroundColor Cyan
+            try {
+                Wait-WlanIdleOrConnected $native $iface.Id 6
+                try { $native.Scan($iface.Id) } catch {}
+                Start-Sleep -Seconds 3
+                $native.ConnectProfile($iface.Id, $previousProfile)
+                for ($r = 0; $r -lt 8; $r++) {
+                    Start-Sleep -Seconds 1
+                    if ($native.Status($iface.Id).State -eq 1) { break }
+                }
+            } catch {}
+        }
         $netshExe = Join-Path $env:SystemRoot 'System32\netsh.exe'
         if (Test-Path -LiteralPath $netshExe) { & $netshExe wlan show interfaces }
         if ($choiceObj.Key -ne 'BssidOnly') {

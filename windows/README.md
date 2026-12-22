@@ -23,7 +23,7 @@ Clone the repository into **any folder** on your PC and run it directly:
 
 ## Files in `windows/`
 
-- `Select-WifiBand.ps1` — Core Windows WLAN utility (`WifiPicker.NativeV7` P/Invoke + driver policy manager)
+- `Select-WifiBand.ps1` — Core Windows WLAN utility (`WifiPicker.NativeV9` P/Invoke + driver policy manager)
 - `Invoke-Launcher.ps1` — Safe argument translator invoked by `start.cmd` and `start.sh` (Windows target)
 - `Run-WifiBandPicker.cmd` — Portable local launcher
 - `Create-DesktopShortcut.cmd` — Generates a Desktop shortcut pointing to your clone

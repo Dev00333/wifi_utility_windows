@@ -207,12 +207,12 @@ Assert-True (-not ([System.Text.Encoding]::Unicode.GetString($lnkRaw) -match 'S-
 
 Write-Host '=== 7. Memory Overflow & Minimal-Dependency Resource Tests ===' -ForegroundColor Cyan
 # 7a. Lazy C# compilation: -LibraryMode must NOT compile WifiPicker.NativeV7 until Initialize-NativeWlan is called
-Assert-Eq ('WifiPicker.NativeV7' -as [type]) $null 'Lazy load: NativeV7 not compiled when not needed'
+Assert-Eq ('WifiPicker.NativeV9' -as [type]) $null 'Lazy load: NativeV9 not compiled when not needed'
 Assert-True ($rawPs -notmatch 'System\.Core\.dll') 'Minimal deps: unused System.Core.dll removed'
 
 Initialize-NativeWlan
-$nativeType = ('WifiPicker.NativeV7' -as [type])
-Assert-True ($null -ne $nativeType) 'Initialize-NativeWlan compiles NativeV7 on demand'
+$nativeType = ('WifiPicker.NativeV9' -as [type])
+Assert-True ($null -ne $nativeType) 'Initialize-NativeWlan compiles NativeV9 on demand'
 
 # 7b. Unmanaged SafeOffset 64-bit checked arithmetic (blocks null pointer, negative offset, and int64 overflow)
 $safeOffsetMethod = $nativeType.GetMethod('SafeOffset', [Reflection.BindingFlags]'NonPublic,Static')
